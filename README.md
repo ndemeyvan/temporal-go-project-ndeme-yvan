@@ -472,7 +472,7 @@ Ce projet a été réalisé avec l'assistance de l'IA.
 
 ### Outils utilisés
 
-- **opencode (Claude Code)** — assistant principal pour la génération de code, l'analyse du projet, la révision et le débogage.
+- **Open Code** — assistant principal pour la génération de code, l'analyse du projet, la révision et le débogage.
 
 ### Parties où l'IA a été utilisée
 
