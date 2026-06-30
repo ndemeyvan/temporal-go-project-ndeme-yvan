@@ -1,69 +1,132 @@
+// Package app contient la logique métier du traitement de paiement :
+// types partagés, workflow Temporal et activités.
 package app
 
 import (
-	"fmt"
 	"time"
 
 	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/workflow"
 )
 
-// @@@SNIPSTART money-transfer-project-template-go-workflow
-func MoneyTransfer(ctx workflow.Context, input PaymentDetails) (string, error) {
+// ProcessPayment est le workflow Temporal principal qui orchestre le cycle de vie d'un paiement :
+// validation → autorisation → capture (ou compensation en cas d'échec).
+// Expose un query handler "get_status" pour interroger l'état courant.
+func ProcessPayment(ctx workflow.Context, input PaymentInput) error {
+	logger := workflow.GetLogger(ctx)
 
-	// RetryPolicy specifies how to automatically handle retries if an Activity fails.
-	retrypolicy := &temporal.RetryPolicy{
-		InitialInterval:        time.Second,
-		BackoffCoefficient:     2.0,
-		MaximumInterval:        100 * time.Second,
-		MaximumAttempts:        500, // 0 is unlimited retries
-		NonRetryableErrorTypes: []string{"InvalidAccountError", "InsufficientFundsError"},
+	state := PaymentState{
+		Status:  StatusPending,
+		Details: "Payment workflow started",
 	}
 
-	options := workflow.ActivityOptions{
-		// Timeout options specify when to automatically timeout Activity functions.
-		StartToCloseTimeout: time.Minute,
-		// Optionally provide a customized RetryPolicy.
-		// Temporal retries failed Activities by default.
-		RetryPolicy: retrypolicy,
+	err := workflow.SetQueryHandler(ctx, "get_status", func() (PaymentState, error) {
+		return state, nil
+	})
+	if err != nil {
+		return err
 	}
 
-	// Apply the options.
-	ctx = workflow.WithActivityOptions(ctx, options)
+	state.Status = StatusValidating
+	state.Details = "Validating payment data"
 
-	// Withdraw money.
-	var withdrawOutput string
-
-	withdrawErr := workflow.ExecuteActivity(ctx, Withdraw, input).Get(ctx, &withdrawOutput)
-
-	if withdrawErr != nil {
-		return "", withdrawErr
+	validateOpts := workflow.ActivityOptions{
+		StartToCloseTimeout: 10 * time.Second,
+		RetryPolicy: &temporal.RetryPolicy{
+			MaximumAttempts: 1,
+		},
 	}
+	validateCtx := workflow.WithActivityOptions(ctx, validateOpts)
 
-	// Deposit money.
-	var depositOutput string
+	var result string
+	err = workflow.ExecuteActivity(validateCtx, ValidatePayment, input).Get(ctx, &result)
+	if err != nil {
+		state.Status = StatusFailed
+		state.Details = "Validation failed: " + err.Error()
+		logger.Error("Payment validation failed", "error", err)
+		return err
+	}
+	logger.Info("Payment validated", "result", result)
 
-	depositErr := workflow.ExecuteActivity(ctx, Deposit, input).Get(ctx, &depositOutput)
+	state.Status = StatusAuthorizing
+	state.Details = "Authorizing payment with provider"
 
-	if depositErr != nil {
-		// The deposit failed; put money back in original account.
+	authOpts := workflow.ActivityOptions{
+		StartToCloseTimeout: 30 * time.Second,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:        time.Second,
+			BackoffCoefficient:     2.0,
+			MaximumInterval:        10 * time.Second,
+			MaximumAttempts:        3,
+			NonRetryableErrorTypes: []string{"PaymentDeclinedError"},
+		},
+	}
+	authCtx := workflow.WithActivityOptions(ctx, authOpts)
 
-		var result string
+	err = workflow.ExecuteActivity(authCtx, AuthorizePayment, input).Get(ctx, &result)
+	if err != nil {
+		state.Status = StatusFailed
+		state.Details = "Authorization failed: " + err.Error()
+		logger.Error("Payment authorization failed", "error", err)
+		return err
+	}
+	logger.Info("Payment authorized", "result", result)
 
-		refundErr := workflow.ExecuteActivity(ctx, Refund, input).Get(ctx, &result)
+	state.Status = StatusCapturing
+	state.Details = "Capturing payment"
 
-		if refundErr != nil {
-			return "",
-				fmt.Errorf("Deposit: failed to deposit money into %v: %v. Money could not be returned to %v: %w",
-					input.TargetAccount, depositErr, input.SourceAccount, refundErr)
+	captureOpts := workflow.ActivityOptions{
+		StartToCloseTimeout: 30 * time.Second,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    time.Second,
+			BackoffCoefficient: 2.0,
+			MaximumInterval:    10 * time.Second,
+			MaximumAttempts:    3,
+		},
+	}
+	captureCtx := workflow.WithActivityOptions(ctx, captureOpts)
+
+	err = workflow.ExecuteActivity(captureCtx, CapturePayment, input).Get(ctx, &result)
+	if err != nil {
+		state.Status = StatusCompensating
+		state.Details = "Capture failed, initiating compensation"
+		logger.Error("Payment capture failed, initiating compensation", "error", err)
+
+		cancelOpts := workflow.ActivityOptions{
+			StartToCloseTimeout: 30 * time.Second,
+			RetryPolicy: &temporal.RetryPolicy{
+				InitialInterval:    time.Second,
+				BackoffCoefficient: 1.0,
+				MaximumAttempts:    10,
+			},
+		}
+		cancelCtx := workflow.WithActivityOptions(ctx, cancelOpts)
+
+		cancelErr := workflow.ExecuteActivity(cancelCtx, CancelPayment, input).Get(ctx, &result)
+		if cancelErr != nil {
+			state.Status = StatusFailed
+			state.Details = "Critical: capture failed and compensation also failed"
+			logger.Error("Compensation failed after capture failure", "captureError", err, "cancelError", cancelErr)
+			return temporal.NewApplicationError(
+				"Payment failed and compensation also failed",
+				"CriticalCompensationError",
+				cancelErr,
+			)
 		}
 
-		return "", fmt.Errorf("Deposit: failed to deposit money into %v: Money returned to %v: %w",
-			input.TargetAccount, input.SourceAccount, depositErr)
+		state.Status = StatusCancelled
+		state.Details = "Payment cancelled after capture failure"
+		logger.Info("Payment cancelled after compensation")
+		return temporal.NewApplicationError(
+			"Payment capture failed, compensation completed",
+			"PaymentFailedWithCompensation",
+			err,
+		)
 	}
+	logger.Info("Payment captured", "result", result)
 
-	result := fmt.Sprintf("Transfer complete (transaction IDs: %s, %s)", withdrawOutput, depositOutput)
-	return result, nil
+	state.Status = StatusCompleted
+	state.Details = "Payment processed successfully"
+	logger.Info("Payment completed successfully")
+	return nil
 }
-
-// @@@SNIPEND

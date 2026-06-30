@@ -1,0 +1,459 @@
+{
+  "info": {
+    "_postman_id": "ed71e05e-e67a-4c37-b432-3132f5f7322c",
+    "name": "ndeme yvan temporal",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_exporter_id": "31943908"
+  },
+  "item": [
+    {
+      "name": "Info",
+      "item": [
+        {
+          "name": "GET - API Root (Help)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8081/",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "8081",
+              "path": [""]
+            },
+            "description": "Affiche la page d'aide listant tous les endpoints disponibles et les scénarios d'échec simulés."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Nominal Flow",
+      "item": [
+        {
+          "name": "GET - List All Workflows (Transactions)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8081/payments",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "8081",
+              "path": ["payments"]
+            },
+            "description": "Liste toutes les exécutions de workflow de paiement avec leur statut et date de début. Supporte le paramètre optionnel ?limit (max 100, défaut 20)."
+          },
+          "response": []
+        },
+        {
+          "name": "GET - Get Workflow Status",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8081/payments/pay_125",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "8081",
+              "path": ["payments", "pay_125"]
+            },
+            "description": "Récupère le statut actuel d'un workflow de paiement identifié par son PaymentID via la query handler 'get_status'. Retourne le statut (PENDING, VALIDATING, AUTHORIZING, CAPTURING, COMPLETED, etc.) et un message détaillé."
+          },
+          "response": []
+        },
+        {
+          "name": "POST - Create Payment (Success)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"PaymentID\": \"pay_125\",\n  \"Amount\": 12500,\n  \"Currency\": \"XAF\",\n  \"CustomerID\": \"cus_456\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://localhost:8081/payments",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "8081",
+              "path": ["payments"]
+            },
+            "description": "Crée un paiement nominal (100% réussite). Le workflow exécute Validation → Authorize → Capture. Retourne 201 Created avec le workflow_id."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Error Scenarios",
+      "item": [
+        {
+          "name": "POST - Validation Failure",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"PaymentID\":\"pay_valid_fail\",\"Amount\":5000,\"Currency\":\"EUR\",\"CustomerID\":\"cus_456\",\"FailureScenario\":\"validation\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://localhost:8081/payments",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "8081",
+              "path": ["payments"]
+            },
+            "description": "Simule un échec de validation (non-retryable). Le workflow échoue immédiatement avec une ValidationError. Aucune tentative de retry."
+          },
+          "response": []
+        },
+        {
+          "name": "POST - Authorization Transient Failure (Retryable)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"PaymentID\":\"pay_auth_transient\",\"Amount\":5000,\"Currency\":\"EUR\",\"CustomerID\":\"cus_456\",\"FailureScenario\":\"authorization\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://localhost:8081/payments",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "8081",
+              "path": ["payments"]
+            },
+            "description": "Simule une panne transitoire à l'autorisation (TransientFailureError). Temporal réessaie automatiquement 3 fois avec backoff exponentiel (1s → 2s → 4s) avant d'échouer définitivement."
+          },
+          "response": []
+        },
+        {
+          "name": "POST - Provider Decline (Large Amount)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"PaymentID\":\"pay_declined_amount\",\"Amount\":2000000,\"Currency\":\"XAF\",\"CustomerID\":\"cus_456\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://localhost:8081/payments",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "8081",
+              "path": ["payments"]
+            },
+            "description": "Déclenche un refus du prestataire (PaymentDeclinedError) car le montant dépasse 1 000 000. Cette erreur est non-retryable. Aucun FailureScenario requis."
+          },
+          "response": []
+        },
+        {
+          "name": "POST - Provider Decline (Explicit Scenario)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"PaymentID\":\"pay_declined_scenario\",\"Amount\":5000,\"Currency\":\"EUR\",\"CustomerID\":\"cus_456\",\"FailureScenario\":\"declined\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://localhost:8081/payments",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "8081",
+              "path": ["payments"]
+            },
+            "description": "Déclenche un refus explicite du prestataire via FailureScenario 'declined'. Erreur non-retryable. Le montant (5000) ne dépasse pas le seuil, c'est le scenario qui force l'échec."
+          },
+          "response": []
+        },
+        {
+          "name": "POST - Capture Failure → Compensation → CANCELLED",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"PaymentID\":\"pay_capture_fail\",\"Amount\":5000,\"Currency\":\"EUR\",\"CustomerID\":\"cus_456\",\"FailureScenario\":\"capture\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://localhost:8081/payments",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "8081",
+              "path": ["payments"]
+            },
+            "description": "Simule un échec à l'étape Capture (TransientFailureError). Temporal retry 3 fois, puis déclenche la compensation (Saga) : appel à CancelPayment pour rembourser. Le workflow termine avec le statut CANCELLED."
+          },
+          "response": []
+        },
+        {
+          "name": "POST - Compensation Failure (Critical FAILED)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"PaymentID\":\"pay_compensation_fail\",\"Amount\":5000,\"Currency\":\"EUR\",\"CustomerID\":\"cus_456\",\"FailureScenario\":\"compensation\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://localhost:8081/payments",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "8081",
+              "path": ["payments"]
+            },
+            "description": "Scénario critique : Capture échoue (TransientFailureError), PUIS CancelPayment échoue aussi (TransientFailureError). La compensation échoue. Le workflow se termine en FAILED avec l'erreur CriticalCompensationError. CancelPayment retry 10 fois avant d'abandonner."
+          },
+          "response": []
+        },
+        {
+          "name": "POST - Invalid Amount Format (String)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"PaymentID\":\"pay_1\",\"Amount\":\"abc\",\"Currency\":\"XAF\",\"CustomerID\":\"cus_456\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://localhost:8081/payments",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "8081",
+              "path": ["payments"]
+            },
+            "description": "Envoie un Amount en chaîne de caractères ('abc') au lieu d'un entier. Teste la validation JSON stricte. Retourne 400 Bad Request avec le message : 'invalid type for field 'Amount': expected int64, got string'."
+          },
+          "response": []
+        },
+        {
+          "name": "POST - Unknown Field in Payload",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"PaymentID\":\"pay_1\",\"Amount\":5000,\"Currency\":\"XAF\",\"CustomerID\":\"cus_456\",\"ExtraField\":\"unknown\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://localhost:8081/payments",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "8081",
+              "path": ["payments"]
+            },
+            "description": "Envoie un champ inconnu 'ExtraField' dans le JSON. Le décodeur strict (DisallowUnknownFields) le rejette. Retourne 400 Bad Request."
+          },
+          "response": []
+        },
+        {
+          "name": "POST - Unsupported Currency",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"PaymentID\":\"pay_1\",\"Amount\":5000,\"Currency\":\"GBP\",\"CustomerID\":\"cus_456\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://localhost:8081/payments",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "8081",
+              "path": ["payments"]
+            },
+            "description": "Utilise une devise non supportée (GBP). La seule devise supportée est XAF, EUR, USD. Retourne 400 Bad Request avec la liste des devises acceptées."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Duplicate & Conflict",
+      "item": [
+        {
+          "name": "POST - Duplicate PaymentID (409 Conflict)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"PaymentID\":\"pay_125\",\"Amount\":9999,\"Currency\":\"USD\",\"CustomerID\":\"cus_789\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://localhost:8081/payments",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "8081",
+              "path": ["payments"]
+            },
+            "description": "Tente de créer un paiement avec un PaymentID déjà utilisé. Temporal retourne WorkflowExecutionAlreadyStarted. L'API répond 409 Conflict avec le message 'a payment with PaymentID 'pay_125' already exists'."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Retry & Recovery",
+      "item": [
+        {
+          "name": "POST - Create Payment (To Be Retried)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"PaymentID\":\"pay_auth_fail\",\"Amount\":5000,\"Currency\":\"EUR\",\"CustomerID\":\"cus_456\",\"FailureScenario\":\"authorization\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "http://localhost:8081/payments",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "8081",
+              "path": ["payments"]
+            },
+            "description": "Crée un paiement avec un scénario d'échec à l'autorisation. Après 3 retries automatiques, le workflow échoue. Ce paiement servira de cible pour le retry manuel ci-dessous."
+          },
+          "response": []
+        },
+        {
+          "name": "POST - Retry Workflow Manually",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "http://localhost:8081/payments/pay_auth_fail/retry",
+              "protocol": "http",
+              "host": ["localhost"],
+              "port": "8081",
+              "path": ["payments", "pay_auth_fail", "retry"]
+            },
+            "description": "Réinitialise manuellement le workflow échoué via ResetWorkflowExecution. Temporal crée un nouveau run avec le même WorkflowID. Retourne le nouveau RunId. Nécessite que le workflow soit terminé (FAILED)."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

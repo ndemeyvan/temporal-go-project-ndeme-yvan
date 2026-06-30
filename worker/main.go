@@ -1,36 +1,35 @@
+// Package main implémente le Worker Temporal qui exécute les activités
+// et le workflow ProcessPayment sur la file PAYMENT_TASK_QUEUE.
 package main
 
 import (
 	"log"
-
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/worker"
 
 	"money-transfer-project-template-go/app"
 )
 
-// @@@SNIPSTART money-transfer-project-template-go-worker
+// main initialise un client Temporal, crée un worker sur PAYMENT_TASK_QUEUE,
+// enregistre le workflow et les activités, puis écoute jusqu'à interruption.
 func main() {
-
 	c, err := client.Dial(client.Options{})
 	if err != nil {
 		log.Fatalln("Unable to create Temporal client.", err)
 	}
 	defer c.Close()
 
-	w := worker.New(c, app.MoneyTransferTaskQueueName, worker.Options{})
+	w := worker.New(c, app.PaymentTaskQueueName, worker.Options{})
 
-	// This worker hosts both Workflow and Activity functions.
-	w.RegisterWorkflow(app.MoneyTransfer)
-	w.RegisterActivity(app.Withdraw)
-	w.RegisterActivity(app.Deposit)
-	w.RegisterActivity(app.Refund)
+	w.RegisterWorkflow(app.ProcessPayment)
+	w.RegisterActivity(app.ValidatePayment)
+	w.RegisterActivity(app.AuthorizePayment)
+	w.RegisterActivity(app.CapturePayment)
+	w.RegisterActivity(app.CancelPayment)
 
-	// Start listening to the Task Queue.
+	log.Println("Worker started, listening on task queue:", app.PaymentTaskQueueName)
 	err = w.Run(worker.InterruptCh())
 	if err != nil {
 		log.Fatalln("unable to start Worker", err)
 	}
 }
-
-// @@@SNIPEND
